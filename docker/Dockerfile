@@ -1,14 +1,16 @@
 ###############################################
 # Frontend Build
 ###############################################
-FROM node:24@sha256:33cf7f057918860b043c307751ef621d74ac96f875b79b6724dcebf2dfd0db6d \
-    AS frontend-builder
+FROM cgr.dev/chainguard/node:latest-dev AS frontend-builder
 
+USER root
 WORKDIR /frontend
 
 COPY frontend .
 
-RUN yarn install \
+# corepack activates the yarn version pinned in package.json's "packageManager" field
+RUN corepack enable && \
+    yarn install \
     --prefer-offline \
     --frozen-lockfile \
     --non-interactive \
@@ -21,8 +23,9 @@ RUN yarn generate
 ###############################################
 # Base Image - Python
 ###############################################
-FROM python:3.12-slim@sha256:7026274c107626d7e940e0e5d6730481a4600ae95d5ca7eb532dd4180313fea9 \
-    AS python-base
+FROM cgr.dev/chainguard/python:latest-dev AS python-base
+
+USER root
 
 ENV MEALIE_HOME="/app"
 
@@ -36,8 +39,12 @@ ENV PYTHONUNBUFFERED=1 \
 # prepend venv to path
 ENV PATH="$VENV_PATH/bin:$PATH"
 
-# create user account
-RUN useradd -u 911 -U -d $MEALIE_HOME -s /bin/bash abc \
+# shadow provides useradd/usermod/groupmod (needed here and at runtime by entry.sh)
+# Create 'users' group (GID 100) which Wolfi doesn't include by default, then create
+# 'abc' user with UID 911 (-o allows outside the default UID_MIN/UID_MAX range).
+RUN apk add --no-cache shadow && \
+    groupadd -g 100 users && \
+    useradd -o -u 911 -U -d $MEALIE_HOME -s /bin/bash abc \
     && usermod -G users abc \
     && mkdir $MEALIE_HOME
 
@@ -45,10 +52,7 @@ RUN useradd -u 911 -U -d $MEALIE_HOME -s /bin/bash abc \
 # Backend Package Build
 ###############################################
 FROM python-base AS backend-builder
-RUN apt-get update \
-    && apt-get install --no-install-recommends -y \
-    curl \
-    && rm -rf /var/lib/apt/lists/*
+RUN apk add --no-cache curl
 
 RUN pip install uv
 
@@ -86,16 +90,13 @@ COPY --from=backend-builder /mealie/dist /
 ###############################################
 # Install packages required to build the venv, in parallel to building the wheel
 FROM python-base AS venv-builder-base
-RUN apt-get update \
-    && apt-get install --no-install-recommends -y \
-    build-essential \
-    libpq-dev \
+RUN apk add --no-cache \
+    build-base \
     libwebp-dev \
     ffmpeg \
     # LDAP Dependencies
-    libsasl2-dev libldap2-dev libssl-dev \
-    gnupg gnupg2 gnupg1 \
-    && rm -rf /var/lib/apt/lists/*
+    cyrus-sasl-dev openldap-dev openssl-dev \
+    gnupg
 RUN python3 -m venv --upgrade-deps $VENV_PATH
 
 # Install the wheel and all dependencies into the venv
@@ -118,15 +119,12 @@ ENV TESTING=false
 ARG COMMIT
 ENV GIT_COMMIT_HASH=$COMMIT
 
-RUN apt-get update \
-    && apt-get install --no-install-recommends -y \
+RUN apk add --no-cache \
     curl \
     ffmpeg \
     gosu \
     iproute2 \
-    libldap-common \
-    libldap2 \
-    && rm -rf /var/lib/apt/lists/*
+    openldap
 
 # create directory used for Docker Secrets
 RUN mkdir -p /run/secrets
@@ -148,10 +146,11 @@ COPY ./docker/healthcheck.sh $MEALIE_HOME/healthcheck.sh
 RUN chmod +x $MEALIE_HOME/healthcheck.sh
 HEALTHCHECK CMD $MEALIE_HOME/healthcheck.sh
 
-ENV HOST 0.0.0.0
+ENV HOST="0.0.0.0"
 
 EXPOSE ${APP_PORT}
 COPY ./docker/entry.sh $MEALIE_HOME/run.sh
 
 RUN chmod +x $MEALIE_HOME/run.sh
+USER root
 ENTRYPOINT ["/app/run.sh"]
