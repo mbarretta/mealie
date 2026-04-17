@@ -1,0 +1,15 @@
+# Copy this file to terraform.tfvars and fill in the values.
+# terraform.tfvars is gitignored — never commit it.
+
+project_id     = "default-197520"
+region         = "us-east1"
+domain         = "mealie.barretta.dev"
+dns_zone_domain = "barretta.dev"
+timezone       = "America/New_York"
+
+# Set after running scripts/build-push.sh
+image_uri = "us-east1-docker.pkg.dev/default-197520/docker/mealie:v3.15.1"
+
+# From GCP Console → APIs & Services → Credentials → your OAuth2 Web App client
+# Authorized redirect URI must be set to: https://mealie.barretta.dev/login
+oidc_client_id = "YOUR_CLIENT_ID.apps.googleusercontent.com"
